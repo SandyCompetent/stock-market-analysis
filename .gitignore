@@ -50,8 +50,6 @@ ipython_config.py
 data/raw/
 data/processed/
 Dataset/
-Output/
-output/
 tuner_results/
 *.keras
 *.h5
@@ -65,6 +63,9 @@ tuner_results/
 *.png
 !data/sample/*.csv
 !portfolio/assets/img/*
+# Keep small pipeline outputs (leaderboards + comparison plots, ~1 MB total)
+!output/*.csv
+!output/*.png
 
 # Legacy untracked folder
 stock-data-collection/

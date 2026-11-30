@@ -64,18 +64,18 @@ flowchart TD
 
 ## 📊 Benchmark Leaderboard (NVIDIA - NVDA)
 
-Below is an evaluation comparison on 2 years of daily data with a 45-day lookback window:
+Reproducible with `python run_pipeline.py --symbol NVDA --target price --epochs 25`. Setup: bundled sample data (2022-01-03 to 2026-11-27), 45-day lookback, chronological 80/20 split. The test period is 2025-12-04 to 2026-11-27 (247 trading days). Results are saved in [`output/`](output/).
 
 | Rank | Model Architecture | Features Used | RMSE ↓ | MAE ↓ | MAPE (%) ↓ | Directional Accuracy (%) ↑ |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: |
-| 🥇 | **Enhanced LSTM (FinBERT)** | Technical + News Sentiment | **25.37** | **25.26** | **55.29%** | **59.0%** |
-| 🥈 | **Baseline LSTM** | Technical Indicators Only | 26.01 | 25.90 | 56.69% | 60.0% |
-| 🥉 | **Support Vector Regressor (SVM)** | Flattened Sequences | 10.11 | 9.54 | 20.65% | 55.0% |
-| 4 | **ARIMA (3, 1, 0)** | Target Series | 20.81 | 18.39 | 40.17% | 56.0% |
-| 5 | **Naive Persistence** | Lag-1 Observation | 1.03 | 0.81 | 1.80% | 52.0% |
+| 🥇 | **Naive Persistence** | Lag-1 Observation | **5.66** | **4.02** | **2.08%** | 53.3% |
+| 🥈 | **ARIMA (3, 1, 0)** | Target Series | 28.25 | 23.15 | 11.14% | 51.2% |
+| 🥉 | **Support Vector Regressor (SVM)** | Flattened Sequences | 29.75 | 24.16 | 11.54% | 49.2% |
+| 4 | **Baseline LSTM** | Technical Indicators Only | 94.88 | 93.83 | 46.93% | 48.8% |
+| 5 | **Enhanced LSTM (FinBERT)** | Technical + News Sentiment | 104.87 | 103.96 | 52.09% | 50.0% |
 
-> [!NOTE]
-> Integrating FinBERT news sentiment reduced the LSTM prediction RMSE and MAE, demonstrating that external qualitative sentiment contains valuable alpha during high-volatility earning cycles.
+> [!IMPORTANT]
+> **Honest reading of these results:** on next-day price prediction, none of the models beats the naive "tomorrow equals today" baseline, and directional accuracy for every model sits close to 50% (a coin flip). In this run, adding FinBERT sentiment did **not** improve the LSTM (RMSE 104.9 vs 94.9 without it). A likely contributor to the large LSTM error is that NVDA's test-period prices fall outside the range seen in training, and a MinMax-scaled network does not extrapolate well. Treat this project as a research and benchmarking framework, not a trading signal. Single-run results vary with random seeds, so re-run before drawing conclusions.
 
 ---
 
