@@ -12,8 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.9 is the minimum supported version (README); 3.10 is used by the deploy workflows
-        python-version: ["3.9", "3.10"]
+        # 3.9: minimum supported (README) | 3.10: used by the GitHub deploy/data workflows
+        # 3.14: runtime used by the live app on Streamlit Community Cloud
+        python-version: ["3.9", "3.10", "3.14"]
 
     steps:
       - name: Check out code
@@ -23,6 +24,7 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: 'pip'
 
       - name: Install dependencies
         run: |
