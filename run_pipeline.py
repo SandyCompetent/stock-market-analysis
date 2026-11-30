@@ -4,6 +4,9 @@ import argparse
 import logging
 from pathlib import Path
 
+import numpy as np
+import torch
+
 from src.config import PipelineConfig, TargetMode
 from src.data.fetcher import (
     fetch_live_news_data,
@@ -13,7 +16,7 @@ from src.data.fetcher import (
 from src.data.processor import (
     calculate_technical_indicators,
     create_enhanced_dataset,
-    prepare_time_series_sequences,
+    prepare_stationary_sequences,
 )
 from src.models.baselines import ARIMAPredictor, NaivePredictor, SVMPredictor
 from src.models.evaluation import compare_models
@@ -40,7 +43,12 @@ def run(
     learning_rate: float = 0.001,
     output_dir: str = "output",
     save_output: bool = True,
+    seed: int = 42,
 ):
+    # Fix random seeds so reported results are reproducible
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
     out_path = Path(output_dir)
     if save_output:
         out_path.mkdir(parents=True, exist_ok=True)
@@ -82,18 +90,16 @@ def run(
     baseline_feats = cfg.get_features(enhanced=False)
     enhanced_feats = cfg.get_features(enhanced=True)
 
-    logger.info("Building time-series sequences...")
-    X_tr_b, X_te_b, y_tr_b, y_te_b, scaler_b, test_dates = (
-        prepare_time_series_sequences(
-            tech_df,
-            baseline_feats,
-            target_col,
-            sequence_length=sequence_length,
-            test_size=0.2,
-        )
+    logger.info("Building stationary (return-based) time-series sequences...")
+    base = prepare_stationary_sequences(
+        tech_df,
+        baseline_feats,
+        target_col,
+        sequence_length=sequence_length,
+        test_size=0.2,
     )
-
-    y_test_original = scaler_b.inverse_transform(y_te_b.reshape(-1, 1)).flatten()
+    test_dates = base.test_dates
+    y_test_original = base.actual
 
     predictions = {}
 
@@ -104,22 +110,19 @@ def run(
         input_dim=len(baseline_feats), hidden_dim=hidden_dim, num_layers=num_layers
     )
     lstm_b.fit(
-        X_tr_b,
-        y_tr_b,
+        base.X_train,
+        base.y_train,
         epochs=epochs,
         batch_size=32,
         learning_rate=learning_rate,
         verbose=False,
     )
-    preds_b = scaler_b.inverse_transform(
-        lstm_b.predict(X_te_b).reshape(-1, 1)
-    ).flatten()
-    predictions["Baseline LSTM"] = preds_b
+    predictions["Baseline LSTM"] = base.to_original(lstm_b.predict(base.X_test))
 
     # B. Enhanced LSTM (Only if news data is available)
     if has_news:
         enhanced_df = create_enhanced_dataset(tech_df, daily_sentiment_df)
-        X_tr_e, X_te_e, y_tr_e, y_te_e, scaler_e, _ = prepare_time_series_sequences(
+        enh = prepare_stationary_sequences(
             enhanced_df,
             enhanced_feats,
             target_col,
@@ -131,17 +134,16 @@ def run(
             input_dim=len(enhanced_feats), hidden_dim=hidden_dim, num_layers=num_layers
         )
         lstm_e.fit(
-            X_tr_e,
-            y_tr_e,
+            enh.X_train,
+            enh.y_train,
             epochs=epochs,
             batch_size=32,
             learning_rate=learning_rate,
             verbose=False,
         )
-        preds_e = scaler_e.inverse_transform(
-            lstm_e.predict(X_te_e).reshape(-1, 1)
-        ).flatten()
-        predictions["Enhanced LSTM (FinBERT)"] = preds_e
+        predictions["Enhanced LSTM (FinBERT)"] = enh.to_original(
+            lstm_e.predict(enh.X_test)
+        )
     else:
         logger.warning(
             f"No news data available for {symbol} — skipping Enhanced LSTM (FinBERT)."
@@ -150,18 +152,18 @@ def run(
     # C. SVM
     logger.info("Fitting Support Vector Regressor (SVM)...")
     svm = SVMPredictor(C=50.0)
-    svm.fit(X_tr_b, y_tr_b)
-    preds_svm = scaler_b.inverse_transform(svm.predict(X_te_b).reshape(-1, 1)).flatten()
-    predictions["Support Vector Regressor (SVM)"] = preds_svm
+    svm.fit(base.X_train, base.y_train)
+    predictions["Support Vector Regressor (SVM)"] = base.to_original(
+        svm.predict(base.X_test)
+    )
 
-    # D. ARIMA
+    # D. ARIMA (fitted on the raw training series, forecasts the whole test span)
     logger.info("Fitting ARIMA time series model...")
     arima = ARIMAPredictor(order=(3, 1, 0))
-    arima.fit(y_tr_b)
-    preds_arima = scaler_b.inverse_transform(
-        arima.forecast(steps=len(y_te_b), last_history=y_tr_b).reshape(-1, 1)
-    ).flatten()
-    predictions["ARIMA"] = preds_arima
+    arima.fit(base.train_series)
+    predictions["ARIMA"] = arima.forecast(
+        steps=len(y_test_original), last_history=base.train_series
+    )
 
     # E. Naive
     predictions["Naive Persistence"] = NaivePredictor.predict(y_test_original)
@@ -171,8 +173,7 @@ def run(
     leaderboard = compare_models(predictions, y_test_original, is_percentage=is_pct)
 
     # Calculate dataset date ranges for the report
-    split_idx = int(len(tech_df) * 0.8)
-    train_dates = tech_df.index[:split_idx]
+    train_dates = tech_df.index[tech_df.index < test_dates.min()]
     train_start = train_dates.min().strftime("%Y-%m-%d") if not train_dates.empty else "Unknown"
     train_end = train_dates.max().strftime("%Y-%m-%d") if not train_dates.empty else "Unknown"
     test_start = test_dates.min().strftime("%Y-%m-%d") if not test_dates.empty else "Unknown"
@@ -253,6 +254,9 @@ if __name__ == "__main__":
         "--learning-rate", type=float, default=0.001, help="Learning rate for AdamW"
     )
     parser.add_argument(
+        "--seed", type=int, default=42, help="Random seed for reproducible results"
+    )
+    parser.add_argument(
         "--no-save",
         action="store_true",
         help="Do not save plots and CSV leaderboard to output directory",
@@ -275,4 +279,5 @@ if __name__ == "__main__":
         learning_rate=args.learning_rate,
         output_dir=args.out_dir,
         save_output=not args.no_save,
+        seed=args.seed,
     )

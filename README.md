@@ -64,18 +64,20 @@ flowchart TD
 
 ## 📊 Benchmark Leaderboard (NVIDIA - NVDA)
 
-Reproducible with `python run_pipeline.py --symbol NVDA --target price --epochs 25`. Setup: bundled sample data (2022-01-03 to 2026-11-27), 45-day lookback, chronological 80/20 split. The test period is 2025-12-04 to 2026-11-27 (247 trading days). Results are saved in [`output/`](output/).
+Reproducible with `python run_pipeline.py --symbol NVDA --target price --epochs 25 --seed 42`. Setup: bundled sample data (2022-01-03 to 2026-11-27), 45-day lookback, chronological 80/20 split. The test period is 2025-12-05 to 2026-11-27 (246 trading days). Results are saved in [`output/`](output/).
+
+Neural and kernel models are trained on **stationary features** (returns and ratios) and predict the **next-day log return**. The price forecast is rebuilt as `previous close × exp(predicted return)`. This avoids a scaling problem: NVDA's recent prices are above anything in the training period, and a model trained on raw, MinMax-scaled prices cannot extrapolate. Before this change the LSTMs scored RMSE 95 to 105.
 
 | Rank | Model Architecture | Features Used | RMSE ↓ | MAE ↓ | MAPE (%) ↓ | Directional Accuracy (%) ↑ |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: |
-| 🥇 | **Naive Persistence** | Lag-1 Observation | **5.66** | **4.02** | **2.08%** | 53.3% |
-| 🥈 | **ARIMA (3, 1, 0)** | Target Series | 28.25 | 23.15 | 11.14% | 51.2% |
-| 🥉 | **Support Vector Regressor (SVM)** | Flattened Sequences | 29.75 | 24.16 | 11.54% | 49.2% |
-| 4 | **Baseline LSTM** | Technical Indicators Only | 94.88 | 93.83 | 46.93% | 48.8% |
-| 5 | **Enhanced LSTM (FinBERT)** | Technical + News Sentiment | 104.87 | 103.96 | 52.09% | 50.0% |
+| 🥇 | **Naive Persistence** | Lag-1 Observation | **5.67** | **4.03** | **2.08%** | 53.1% |
+| 🥈 | **Support Vector Regressor (SVM)** | Flattened Stationary Sequences | 6.74 | 5.08 | 2.60% | 52.7% |
+| 🥉 | **Baseline LSTM** | Technical Indicators Only | 9.34 | 7.89 | 3.96% | 53.5% |
+| 4 | **Enhanced LSTM (FinBERT)** | Technical + News Sentiment | 16.91 | 16.01 | 8.03% | 53.5% |
+| 5 | **ARIMA (3, 1, 0)** | Raw Price Series (multi-step forecast) | 25.96 | 20.94 | 10.12% | 51.0% |
 
 > [!IMPORTANT]
-> **Honest reading of these results:** on next-day price prediction, none of the models beats the naive "tomorrow equals today" baseline, and directional accuracy for every model sits close to 50% (a coin flip). In this run, adding FinBERT sentiment did **not** improve the LSTM (RMSE 104.9 vs 94.9 without it). A likely contributor to the large LSTM error is that NVDA's test-period prices fall outside the range seen in training, and a MinMax-scaled network does not extrapolate well. Treat this project as a research and benchmarking framework, not a trading signal. Single-run results vary with random seeds, so re-run before drawing conclusions.
+> **Honest reading of these results:** on next-day price prediction, no model beats the naive "tomorrow equals today" baseline, and directional accuracy for every model sits close to 50% (a coin flip). LSTM results vary a lot between random seeds. Over 5 seeds the baseline LSTM averaged RMSE 11.7 (±2.7) and the FinBERT-enhanced LSTM 12.5 (±2.0), so **adding news sentiment made no measurable difference**. ARIMA forecasts the entire test period from the end of training (multi-step), so it is not directly comparable to the one-step-ahead models. Treat this project as a research and benchmarking framework, not a trading signal.
 
 ---
 

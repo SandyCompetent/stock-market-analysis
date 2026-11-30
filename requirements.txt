@@ -19,7 +19,7 @@ transformers>=4.30.0
 
 # Visualization & Demo UI
 matplotlib>=3.7.0
-streamlit>=1.28.0
+streamlit>=1.50.0
 
 # Utilities & Testing
 tqdm>=4.65.0

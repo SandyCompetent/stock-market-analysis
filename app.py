@@ -13,7 +13,7 @@ from src.data.fetcher import (
 from src.data.processor import (
     calculate_technical_indicators,
     create_enhanced_dataset,
-    prepare_time_series_sequences,
+    prepare_stationary_sequences,
 )
 from src.models.baselines import ARIMAPredictor, NaivePredictor, SVMPredictor
 from src.models.evaluation import compare_models
@@ -221,14 +221,14 @@ with tab_forecast:
     baseline_feats = cfg.get_features(enhanced=False)
     enhanced_feats = cfg.get_features(enhanced=True)
 
-    X_train_b, X_test_b, y_train_b, y_test_b, scaler_b, test_dates = (
-        prepare_time_series_sequences(
-            tech_df, baseline_feats, target_col, sequence_length=seq_len, test_size=0.2
-        )
+    # Stationary (return-based) sequences; predictions are mapped back to original units
+    base = prepare_stationary_sequences(
+        tech_df, baseline_feats, target_col, sequence_length=seq_len, test_size=0.2
     )
+    test_dates = base.test_dates
 
     # Actual values in original scale
-    y_test_original = scaler_b.inverse_transform(y_test_b.reshape(-1, 1)).flatten()
+    y_test_original = base.actual
 
     predictions_dict = {}
 
@@ -240,34 +240,32 @@ with tab_forecast:
         trainer_b = LSTMTrainer(
             input_dim=len(baseline_feats), hidden_dim=48, num_layers=2
         )
-        trainer_b.fit(X_train_b, y_train_b, epochs=epochs, batch_size=32, verbose=False)
-        preds_b_scaled = trainer_b.predict(X_test_b)
-        predictions_dict["Baseline LSTM"] = scaler_b.inverse_transform(
-            preds_b_scaled.reshape(-1, 1)
-        ).flatten()
+        trainer_b.fit(
+            base.X_train, base.y_train, epochs=epochs, batch_size=32, verbose=False
+        )
+        predictions_dict["Baseline LSTM"] = base.to_original(
+            trainer_b.predict(base.X_test)
+        )
 
     if run_enhanced_lstm:
         if has_news_data and enhanced_df is not None:
-            X_train_e, X_test_e, y_train_e, y_test_e, scaler_e, _ = (
-                prepare_time_series_sequences(
-                    enhanced_df,
-                    enhanced_feats,
-                    target_col,
-                    sequence_length=seq_len,
-                    test_size=0.2,
-                )
+            enh = prepare_stationary_sequences(
+                enhanced_df,
+                enhanced_feats,
+                target_col,
+                sequence_length=seq_len,
+                test_size=0.2,
             )
             status_container.info("⚡ Training Sentiment-Enhanced LSTM...")
             trainer_e = LSTMTrainer(
                 input_dim=len(enhanced_feats), hidden_dim=48, num_layers=2
             )
             trainer_e.fit(
-                X_train_e, y_train_e, epochs=epochs, batch_size=32, verbose=False
+                enh.X_train, enh.y_train, epochs=epochs, batch_size=32, verbose=False
             )
-            preds_e_scaled = trainer_e.predict(X_test_e)
-            predictions_dict["Enhanced LSTM (FinBERT)"] = scaler_e.inverse_transform(
-                preds_e_scaled.reshape(-1, 1)
-            ).flatten()
+            predictions_dict["Enhanced LSTM (FinBERT)"] = enh.to_original(
+                trainer_e.predict(enh.X_test)
+            )
         else:
             st.warning(
                 f"⚠️ No news data available for **{ticker}** — skipping **Enhanced LSTM (FinBERT)** (no fallback used)."
@@ -276,20 +274,18 @@ with tab_forecast:
     if run_svm:
         status_container.info("📐 Training Support Vector Regressor (SVM)...")
         svm = SVMPredictor(C=50.0)
-        svm.fit(X_train_b, y_train_b)
-        svm_preds_scaled = svm.predict(X_test_b)
-        predictions_dict["Support Vector Regressor (SVM)"] = scaler_b.inverse_transform(
-            svm_preds_scaled.reshape(-1, 1)
-        ).flatten()
+        svm.fit(base.X_train, base.y_train)
+        predictions_dict["Support Vector Regressor (SVM)"] = base.to_original(
+            svm.predict(base.X_test)
+        )
 
     if run_arima:
         status_container.info("📈 Fitting ARIMA statistical model...")
         arima = ARIMAPredictor(order=(3, 1, 0))
-        arima.fit(y_train_b)
-        arima_scaled = arima.forecast(steps=len(y_test_b), last_history=y_train_b)
-        predictions_dict["ARIMA"] = scaler_b.inverse_transform(
-            arima_scaled.reshape(-1, 1)
-        ).flatten()
+        arima.fit(base.train_series)
+        predictions_dict["ARIMA"] = arima.forecast(
+            steps=len(y_test_original), last_history=base.train_series
+        )
 
     if run_naive:
         naive = NaivePredictor.predict(y_test_original)
@@ -319,7 +315,7 @@ with tab_forecast:
         leaderboard.style.highlight_min(
             subset=["RMSE", "MAE", "MAPE (%)"], color="#d4edda"
         ).highlight_max(subset=["Directional Accuracy (%)"], color="#d4edda"),
-        use_container_width=True,
+        width="stretch",
     )
 
     # Key takeaways
@@ -338,7 +334,7 @@ with tab_tech:
     plt.close(fig_tech)
 
     with st.expander("🔍 View Indicator Data Table"):
-        st.dataframe(tech_df.tail(20), use_container_width=True)
+        st.dataframe(tech_df.tail(20), width="stretch")
 
 # --- Tab 3: News Sentiment ---
 with tab_sentiment:
@@ -354,7 +350,7 @@ with tab_sentiment:
             for c in ["Date", "title", "sentiment_label", "sentiment_score"]
             if c in news_df.columns
         ]
-        st.dataframe(news_df[display_cols].tail(50), use_container_width=True)
+        st.dataframe(news_df[display_cols].tail(50), width="stretch")
     else:
         st.info(
             f"ℹ️ No news headlines available for **{ticker}**. "
