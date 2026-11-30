@@ -25,11 +25,12 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     Returns:
         DataFrame with added indicators and NaN rows dropped.
     """
-    data = df.copy()
+    # Rows without a price cannot be used for indicators
+    data = df.dropna(subset=["Close"]).copy()
     close = data["Close"]
 
     # 1. Daily Percentage Return
-    data["Pct_Change"] = close.pct_change() * 100.0
+    data["Pct_Change"] = close.pct_change(fill_method=None) * 100.0
 
     # 2. Moving Averages
     data["SMA_50"] = close.rolling(window=50, min_periods=1).mean()

@@ -207,6 +207,8 @@ def load_sample_data(
 
     stock_df = pd.read_csv(stock_file)
     stock_df["Date"] = pd.to_datetime(stock_df["Date"])
+    # Ignore incomplete rows (no price data) so downstream indicators stay clean
+    stock_df = stock_df.dropna(subset=["Close"])
     stock_df.set_index("Date", inplace=True)
 
     news_df = pd.read_csv(news_file)
@@ -607,6 +609,19 @@ def amend_sample_files(
                 last_dt = existing_stock["Date"].max()
                 if pd.notna(last_dt):
                     start_stock_date = last_dt.strftime("%Y-%m-%d")
+                # Self-heal: rows with missing prices are re-fetched from the earliest
+                # gap onward, then dropped if the source still has no data for them.
+                if "Close" in existing_stock.columns:
+                    gap_dates = existing_stock.loc[
+                        existing_stock["Close"].isna(), "Date"
+                    ]
+                    if not gap_dates.empty:
+                        logger.info(
+                            f"Found {len(gap_dates)} incomplete rows for {symbol_upper}; "
+                            f"re-fetching from {gap_dates.min().strftime('%Y-%m-%d')}."
+                        )
+                        start_stock_date = gap_dates.min().strftime("%Y-%m-%d")
+                        existing_stock = existing_stock.dropna(subset=["Close"])
         except Exception as e:
             logger.warning(f"Could not read existing stock file {stock_file}: {e}")
 
@@ -641,6 +656,8 @@ def amend_sample_files(
         stock_combined = existing_stock.copy()
 
     if not stock_combined.empty:
+        if "Close" in stock_combined.columns:
+            stock_combined = stock_combined.dropna(subset=["Close"])
         stock_combined.drop_duplicates(subset=["Date"], keep="last", inplace=True)
         stock_combined.sort_values(by="Date", ascending=True, inplace=True)
         if "SP500_Close" in stock_combined.columns:
