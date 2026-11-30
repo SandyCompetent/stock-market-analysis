@@ -1,0 +1,6 @@
+Model,Rank,RMSE,MAE,MAPE (%),Directional Accuracy (%)
+ARIMA,1,1.8333,1.3968,233.37,54.29
+Support Vector Regressor (SVM),2,1.8525,1.4567,208.7,44.76
+Naive Persistence,3,2.2296,1.7089,271.76,42.86
+Baseline LSTM,4,3.5234,3.203,610.96,45.71
+Enhanced LSTM (FinBERT),5,7.3587,6.6547,1305.4,45.71

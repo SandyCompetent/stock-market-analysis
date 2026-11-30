@@ -293,3 +293,28 @@ def test_weekday_ticker_rotation_and_empty_plot():
     fig = plot_sentiment_overview(pd.DataFrame(), symbol="AAPL")
     assert fig is not None
     plt.close(fig)
+
+
+def test_empty_sp500_column_falls_back_to_close():
+    """Regression: a failed ^GSPC download (all-NaN SP500_Close) crashed the SVR in the live app."""
+    stock_df, _ = load_sample_data()
+    stock_df = stock_df.iloc[-300:].copy()
+    stock_df["SP500_Close"] = np.nan
+
+    tech_df = calculate_technical_indicators(stock_df)
+    assert tech_df["SP500_Close"].notna().all()
+    assert (tech_df["SP500_Close"] == tech_df["Close"]).all()
+
+    features = ["Close", "RSI", "SP500_Close", "Pct_Change"]
+    X_train, X_test, _, _, _, _ = prepare_time_series_sequences(
+        tech_df, features, "Pct_Change", sequence_length=20
+    )
+    assert np.isfinite(X_train).all() and np.isfinite(X_test).all()
+
+
+def test_sequences_reject_non_finite_values():
+    stock_df, _ = load_sample_data()
+    tech_df = calculate_technical_indicators(stock_df.iloc[-300:])
+    tech_df.loc[tech_df.index[10], "RSI"] = np.inf
+    with pytest.raises(ValueError, match="RSI"):
+        prepare_time_series_sequences(tech_df, ["Close", "RSI"], "Close", sequence_length=20)
