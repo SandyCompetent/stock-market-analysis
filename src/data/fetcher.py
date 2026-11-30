@@ -169,10 +169,34 @@ def fetch_yfinance_data(
     if "Close" in df.columns:
         df.dropna(subset=["Close"], inplace=True)
 
-    # Add SP500 Close
+    # Add SP500 Close. In a multi-ticker download one symbol can fail on its own
+    # (e.g. rate limiting on shared cloud IPs), leaving an all-NaN column.
+    if lookup_symbol != "^GSPC" and sp500_close.isna().all():
+        logger.warning("^GSPC download failed in combined request; retrying on its own.")
+        try:
+            retry_kwargs = (
+                {"start": start_date, "end": end_date}
+                if start_date and end_date
+                else {"period": period}
+            )
+            retry = yf.download(
+                "^GSPC", interval=interval, auto_adjust=True, **retry_kwargs
+            )
+            if not retry.empty:
+                retry_close = retry["Close"]
+                if isinstance(retry_close, pd.DataFrame):
+                    retry_close = retry_close.iloc[:, 0]
+                sp500_close = retry_close
+        except Exception as e:
+            logger.warning(f"^GSPC retry failed: {e}")
+
     sp500_close.index = pd.to_datetime(sp500_close.index).tz_localize(None)
     df["SP500_Close"] = sp500_close
     df["SP500_Close"] = df["SP500_Close"].ffill().bfill()
+    if df["SP500_Close"].isna().all():
+        logger.warning(
+            "S&P 500 data unavailable; SP500_Close will fall back to the stock's own Close."
+        )
 
     return df
 

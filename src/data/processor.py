@@ -68,8 +68,11 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["OBV"] = (direction * data["Volume"]).fillna(0).cumsum()
     
     # 7. Exogenous Variable: SP500_Close
-    # If the feature is missing (e.g. sample data), backfill with Close to avoid NaNs
-    if "SP500_Close" not in data.columns:
+    # If the feature is missing or entirely empty (e.g. failed ^GSPC download),
+    # fall back to Close so no feature column is all-NaN.
+    if "SP500_Close" not in data.columns or data["SP500_Close"].isna().all():
+        if "SP500_Close" in data.columns:
+            logger.warning("SP500_Close is empty; falling back to Close.")
         data["SP500_Close"] = close
 
     # Fill any initial rolling edge cases
@@ -155,6 +158,13 @@ def prepare_time_series_sequences(
 
     if target_col not in df.columns:
         raise ValueError(f"Target column '{target_col}' not found in dataframe.")
+
+    # Fail early with a clear message instead of an opaque model error
+    used_cols = list(dict.fromkeys(feature_cols + [target_col]))
+    values = df[used_cols].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        bad = [c for c in used_cols if not np.isfinite(df[c].to_numpy(dtype=float)).all()]
+        raise ValueError(f"Non-finite values (NaN/inf) in columns: {bad}")
 
     # Sort chronologically
     df_sorted = df.sort_index().copy()
